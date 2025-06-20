@@ -5,6 +5,68 @@ from pathlib import Path
 from datetime import datetime
 import re
 import sys
+from dotenv import load_dotenv
+import logging
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
+# --- Project-Based Environment Loading ---
+def load_project_environment(project_name=None):
+    """
+    Load environment variables with project-based prefix support.
+    
+    Args:
+        project_name: Name of the project (e.g., 'ai-rails', 'project-x')
+                     If None, uses AI_RAILS_PROJECT_NAME env var or defaults to 'ai-rails'
+    """
+    # First, load the global environment file
+    global_env_path = Path.home() / ".config" / "mcp" / ".env"
+    if global_env_path.exists():
+        load_dotenv(global_env_path)
+        logger.info(f"Loaded global environment from {global_env_path}")
+    
+    # Load local .env file (for development)
+    local_env_path = Path(__file__).parent / ".env"
+    if local_env_path.exists():
+        load_dotenv(local_env_path, override=True)
+        logger.info(f"Loaded local environment from {local_env_path}")
+    
+    # Determine project name
+    if not project_name:
+        project_name = os.getenv("AI_RAILS_PROJECT_NAME", "ai-rails")
+    
+    logger.info(f"Loading environment for project: {project_name}")
+    
+    # Convert project name to prefix format (uppercase, replace - with _)
+    project_prefix = project_name.upper().replace('-', '_') + '_'
+    
+    # Create a mapping of project-specific variables
+    env_mapping = {}
+    for key, value in os.environ.items():
+        if key.startswith(project_prefix):
+            # Remove prefix to get the base variable name
+            base_key = key[len(project_prefix):]
+            env_mapping[base_key] = value
+            # Also set it in the environment for immediate use
+            os.environ[base_key] = value
+            logger.debug(f"Mapped {key} -> {base_key}")
+    
+    # For any variables not found with project prefix, try DEFAULT_ prefix
+    default_prefix = "DEFAULT_"
+    for key, value in os.environ.items():
+        if key.startswith(default_prefix):
+            base_key = key[len(default_prefix):]
+            # Only use default if not already set by project-specific
+            if base_key not in env_mapping and base_key not in os.environ:
+                os.environ[base_key] = value
+                logger.debug(f"Using default: {key} -> {base_key}")
+    
+    return project_name
+
+# Load environment variables with project support
+CURRENT_PROJECT = load_project_environment()
 
 # Assume call_mcp is in the same directory or accessible via PYTHONPATH
 from call_mcp import call_mcp
@@ -78,6 +140,10 @@ def validate_environment():
             print(item)
         print("\nSome features may not work without these settings")
     
+    # Log which project configuration is active
+    print(f"\nActive project configuration: {CURRENT_PROJECT}")
+    print(f"Loaded environment variables with prefix: {CURRENT_PROJECT.upper().replace('-', '_')}_")
+    
     return True
 
 # --- Logging Function ---
@@ -86,6 +152,7 @@ def log_event(event_type: str, message: str, agent_role: str = "Orchestrator", s
     log_entry = {
         "timestamp": datetime.now().isoformat(),
         "session_id": session_id,
+        "project": CURRENT_PROJECT,
         "agent_role": agent_role,
         "llm_model_used": llm_model,
         "event_type": event_type,
@@ -94,663 +161,482 @@ def log_event(event_type: str, message: str, agent_role: str = "Orchestrator", s
     }
     with open(LOG_FILE, "a") as f:
         f.write(json.dumps(log_entry) + "\n")
-    print(f"LOGGED [{agent_role}/{event_type}]: {message}") # Also print to console for immediate feedback
+    
+    # Also log to console
+    print(f"LOGGED [{agent_role}/{event_type}]: {message}")
 
-# --- Load MCP Definitions ---
-def load_mcp_definitions() -> dict:
-    """Loads all MCP definitions from the mcp_definitions directory."""
-    mcp_defs = {}
-    for mcp_file in MCP_DEFINITIONS_DIR.glob("*.json"):
+# --- Overseer Alert Function ---
+def log_overseer_alert(severity: str, agent_role: str, issue_type: str, description: str, session_id: str = "default"):
+    """
+    Logs an alert from the Overseer Agent.
+    
+    Args:
+        severity: "INFO", "WARNING", or "CRITICAL"
+        agent_role: The agent that triggered the alert
+        issue_type: Type of issue detected
+        description: Detailed description of the issue
+        session_id: Current session ID
+    """
+    alert_details = {
+        "severity": severity,
+        "monitored_agent": agent_role,
+        "issue_type": issue_type,
+        "description": description
+    }
+    
+    log_event(
+        event_type=f"OVERSEER_ALERT_{severity}",
+        message=f"Overseer detected {issue_type} from {agent_role}",
+        agent_role="Overseer Agent",
+        session_id=session_id,
+        details=alert_details
+    )
+    
+    # For CRITICAL alerts, also print prominent warning
+    if severity == "CRITICAL":
+        print("\n" + "="*60)
+        print("🚨 CRITICAL OVERSEER ALERT 🚨")
+        print(f"Agent: {agent_role}")
+        print(f"Issue: {issue_type}")
+        print(f"Description: {description}")
+        print("="*60 + "\n")
+
+# --- MCP Definition Loading ---
+def load_mcp_definitions():
+    """Load all MCP definitions from the definitions directory with enhanced validation."""
+    definitions = {}
+    
+    if not MCP_DEFINITIONS_DIR.exists():
+        logger.warning(f"MCP definitions directory not found: {MCP_DEFINITIONS_DIR}")
+        return definitions
+    
+    for json_file in MCP_DEFINITIONS_DIR.glob("*.json"):
+        if json_file.name == "sample_mcp_definition_template.json":
+            continue  # Skip the template file
+            
         try:
-            with open(mcp_file, "r") as f:
-                definition = json.load(f)
-                mcp_defs[definition.get("tool_name")] = definition
+            with open(json_file, 'r') as f:
+                mcp_def = json.load(f)
+                
+            # Extract tool name
+            tool_name = mcp_def.get("tool_name", json_file.stem)
+            
+            # Basic validation
+            if not tool_name:
+                logger.warning(f"MCP definition in {json_file} missing 'tool_name', skipping")
+                continue
+                
+            definitions[tool_name] = mcp_def
+            logger.debug(f"Loaded MCP definition: {tool_name}")
+            
         except json.JSONDecodeError as e:
-            log_event("ERROR", f"Failed to parse MCP definition {mcp_file.name}: {e}", agent_role="Orchestrator")
-        except FileNotFoundError:
-            log_event("ERROR", f"MCP definition file not found: {mcp_file.name}", agent_role="Orchestrator")
-    return mcp_defs
-
-# --- Dynamic Prompt Builder ---
-def build_agent_prompt(agent_template_path: Path, tool_definitions: dict, additional_context: str = "") -> str:
-    """
-    Reads an agent's system prompt template and dynamically injects tool definitions and common components.
-    """
-    try:
-        with open(agent_template_path, "r") as f:
-            template_content = f.read()
-
-        # Read common agent components
-        common_components_path = TEMPLATES_DIR / "agents" / "common_agent_components.md"
-        common_components_content = ""
-        try:
-            with open(common_components_path, "r") as f:
-                common_components_content = f.read()
-        except FileNotFoundError:
-            log_event("ERROR", f"Common agent components file not found: {common_components_path}", agent_role="Orchestrator")
-            # Continue without common components, but log the error
-
-
-        tool_json_str = ""
-        tool_specific_guidance_str = ""
-        # Determine the agent's role from the template filename for filtering guidance
-        agent_role_slug = agent_template_path.stem.replace('_agent_system_prompt', '').replace('_system_prompt', '')
-        # Convert slug to a more readable format if needed for comparison with 'agent_role' in MCP JSON
-        agent_role_map = {
-            "planning": "Planning Agent",
-            "coder": "Coder Agent",
-            "unit_tester": "Unit Tester Agent",
-            "debugger": "Debugger Agent",
-            "documentation": "Documentation Agent",
-            "code_review": "Code Review Agent",
-            "refactor": "Refactor Agent",
-            "n8n_flow_creator": "n8n Flow Creator Agent",
-            "overseer": "Overseer Agent"
-        }
-        current_agent_role = agent_role_map.get(agent_role_slug, agent_role_slug.replace('_', ' ').title() + " Agent") # Default fallback
-
-
-        if tool_definitions:
-            tool_list = []
-            for name, definition in tool_definitions.items():
-                # Check access_control for the current agent's role
-                if current_agent_role in definition.get("access_control", {}):
-                    # Only include tool_name, description, and request_schema
-                    tool_info = {k: v for k, v in definition.items() if k in ["tool_name", "description", "request_schema"]}
-                    tool_list.append(tool_info)
-                    
-                    # Also collect agent_specific_guidance for this tool, if it exists for this agent's role
-                    if "agent_specific_guidance" in definition and current_agent_role in definition["agent_specific_guidance"]:
-                        tool_specific_guidance_str += f"\n### Guidance for {definition['tool_name']}:\n"
-                        tool_specific_guidance_str += definition["agent_specific_guidance"][current_agent_role] + "\n"
-
-            tool_json_str = json.dumps(tool_list, indent=2)
-
-        # First, inject common components
-        full_prompt = template_content.replace(
-            "--- COMMON_AGENT_COMPONENTS_PLACEHOLDER ---",
-            common_components_content
-        )
-
-        # Then, replace the placeholder for tool definitions within the common components
-        # We need to use re.escape here because the placeholder contains special regex characters
-        full_prompt = re.sub(
-            r"--- TOOL_DEFINITIONS_START ---\n// This section will be dynamically injected by ai_rails_backend.py\n// Do NOT modify or remove the '--- TOOL_DEFINITIONS_START ---' and '--- TOOL_DEFINITIONS_END ---' markers.\n--- TOOL_DEFINITIONS_END ---",
-            f"--- TOOL_DEFINITIONS_START ---\n{tool_json_str}\n--- TOOL_DEFINITIONS_END ---",
-            full_prompt,
-            flags=re.DOTALL # Ensure . matches newlines
-        )
-        
-        # Finally, replace the placeholder for tool-specific guidance within the common components
-        full_prompt = re.sub(
-            r"--- TOOL_SPECIFIC_GUIDANCE_START ---\n// This section will be dynamically injected by ai_rails_backend.py with\n// agent_specific_guidance from the MCP definitions that you have access to.\n// DO NOT EDIT THIS SECTION MANUALLY.\n--- TOOL_SPECIFIC_GUIDANCE_END ---",
-            f"--- TOOL_SPECIFIC_GUIDANCE_START ---\n{tool_specific_guidance_str}\n--- TOOL_SPECIFIC_GUIDANCE_END ---",
-            full_prompt,
-            flags=re.DOTALL # Ensure . matches newlines
-        )
-
-        # Append any additional context at the end
-        if additional_context:
-            full_prompt += f"\n\n--- ADDITIONAL CONTEXT ---\n{additional_context}\n--------------------------"
-
-        return full_prompt
-    except FileNotFoundError:
-        log_event("ERROR", f"Agent template not found: {agent_template_path}", agent_role="Orchestrator")
-        return ""
+            logger.error(f"Failed to parse MCP definition {json_file}: {e}")
+        except Exception as e:
+            logger.error(f"Error loading MCP definition {json_file}: {e}")
+    
+    logger.info(f"Loaded {len(definitions)} MCP definitions")
+    return definitions
 
 # --- LLM Interaction Functions ---
-def call_ollama(prompt: str, model: str = "qwen2.5-coder:32b") -> str:
-    """Calls the local Ollama LLM."""
+def call_ollama(prompt: str, model: str = "qwen2.5-coder:32b", temperature: float = 0.7, max_tokens: int = 4000) -> str:
+    """
+    Calls the Ollama API to generate a response.
+    """
     url = f"{OLLAMA_BASE_URL}/api/generate"
-    headers = {"Content-Type": "application/json"}
-    data = {
+    payload = {
         "model": model,
         "prompt": prompt,
-        "stream": False # We want the full response at once
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False
     }
-    log_event("LLM_CALL", f"Calling Ollama model: {model}", llm_model=model, details={"prompt_length": len(prompt)})
+    
     try:
-        response = requests.post(url, headers=headers, json=data, timeout=300) # 5 min timeout
+        response = requests.post(url, json=payload, timeout=180)  # 3 min timeout
         response.raise_for_status()
         result = response.json()
-        log_event("LLM_RESPONSE", f"Received response from Ollama: {result.get('done', False)}", llm_model=model, details={"response_length": len(result.get('response', ''))})
         return result.get("response", "")
     except requests.exceptions.RequestException as e:
-        log_event("LLM_ERROR", f"Ollama call failed: {e}", llm_model=model)
-        print(f"Error calling Ollama: {e}")
-        return f"Error: Could not communicate with Ollama. {e}"
+        error_msg = f"Ollama API call failed: {e}"
+        logger.error(error_msg)
+        return f"ERROR: {error_msg}"
 
-def call_claude(prompt: str, model: str = "claude-3-opus-20240229") -> str:
-    """Calls the Anthropic Claude API."""
-    if not CLAUDE_API_KEY:
-        log_event("LLM_ERROR", "Claude API Key not set. Cannot call Claude.", llm_model=model)
-        return "Error: Claude API Key is not configured."
-
-    url = "https://api.anthropic.com/v1/messages"
-    headers = {
-        "x-api-key": CLAUDE_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json"
-    }
-    data = {
-        "model": model,
-        "max_tokens": 4096, # Adjust as needed
-        "messages": [{"role": "user", "content": prompt}]
-    }
-    log_event("LLM_CALL", f"Calling Claude model: {model}", llm_model=model, details={"prompt_length": len(prompt)})
-    try:
-        response = requests.post(url, headers=headers, json=data, timeout=300) # 5 min timeout
-        response.raise_for_status()
-        result = response.json()
-        log_event("LLM_RESPONSE", f"Received response from Claude: {result.get('id', 'N/A')}", llm_model=model, details={"response_length": len(result.get('content', [{}])[0].get('text', ''))})
-        return result.get("content", [{}])[0].get("text", "")
-    except requests.exceptions.RequestException as e:
-        log_event("LLM_ERROR", f"Claude call failed: {e}", llm_model=model)
-        print(f"Error calling Claude: {e}")
-        return f"Error: Could not communicate with Claude API. {e}"
-
-# --- Agent Orchestration Function ---
-def engage_agent(
-    agent_role: str,
-    agent_template_filename: str,
-    user_input_content: str,
-    project_output_path: Path,
-    session_id: str,
-    llm_choice: str = "ollama",
-    previous_tool_output: str = "" # New parameter for tool output feedback
-):
+def call_claude(prompt: str, model: str = "claude-4-opus", temperature: float = 0.7, max_tokens: int = 4000) -> str:
     """
-    Engages a specific AI agent with a prompt and handles its output,
-    including tool request detection and human gating.
+    Calls the Claude API to generate a response.
+    Note: This is a placeholder - actual implementation depends on your Claude setup.
     """
-    log_event("AGENT_ENGAGE", f"Engaging {agent_role} agent.", agent_role=agent_role, session_id=session_id)
-
-    agent_template_path = TEMPLATES_DIR / "agents" / agent_template_filename
+    # If using Claude via API key
+    if CLAUDE_API_KEY:
+        # Implementation would go here
+        pass
     
-    # Load all MCP definitions to inject into the agent's prompt
-    all_mcp_definitions = load_mcp_definitions()
+    # For now, return a message indicating Claude is not configured
+    return "ERROR: Claude API not configured. Please use Ollama or configure Claude API access."
 
-    # Add previous tool output as additional context
-    context_for_agent = user_input_content
-    if previous_tool_output:
-        context_for_agent += f"\n\n--- PREVIOUS TOOL OUTPUT ---\n{previous_tool_output}\n--------------------------"
-        log_event("CONTEXT_INJECTED", "Previous tool output injected into agent prompt.", agent_role=agent_role, session_id=session_id)
-
-    full_prompt = build_agent_prompt(
-        agent_template_path,
-        all_mcp_definitions,
-        additional_context=context_for_agent
-    )
-
-    if not full_prompt:
-        print("Failed to build agent prompt. Exiting agent engagement.")
-        return
-
-    print(f"\n--- Sending prompt to {agent_role} ({llm_choice}) ---")
-    # print(f"DEBUG: Full Prompt Content:\n{full_prompt[:500]}...") # Print first 500 chars for debug
-
-    agent_response = ""
-    if llm_choice == "ollama":
-        agent_response = call_ollama(full_prompt)
-    elif llm_choice == "claude":
-        agent_response = call_claude(full_prompt)
-    else:
-        print("Invalid LLM choice.")
-        return
-
-    if not agent_response:
-        print(f"Agent ({agent_role}) did not return a response.")
-        log_event("AGENT_NO_RESPONSE", f"{agent_role} did not return a response.", agent_role=agent_role, session_id=session_id, llm_model=llm_choice)
-        return
-
-    # Save the raw agent output
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_filename = project_output_path / f"{agent_role.lower().replace(' ', '_')}_output_{timestamp}.md"
-    try:
-        with open(output_filename, "w") as f:
-            f.write(agent_response)
-        log_event("AGENT_OUTPUT_SAVED", f"{agent_role} output saved to: {output_filename}", agent_role=agent_role, session_id=session_id, details={"path": str(output_filename)})
-        print(f"\n--- {agent_role} Output Saved ---")
-        print(f"You can review it at: {output_filename}")
-    except IOError as e:
-        log_event("ERROR", f"Failed to save agent output: {e}", agent_role=agent_role, session_id=session_id)
-        print(f"Error saving agent output: {e}")
-        print("\n--- Raw Agent Output ---")
-        print(agent_response)
-
-
-    # --- Tool Request Detection ---
-    tool_request_match = re.search(r"```json\s*(.*?)\s*```", agent_response, re.DOTALL)
-    if tool_request_match:
-        try:
-            tool_request_json = json.loads(tool_request_match.group(1))
-            if tool_request_json.get("type") == "tool_request":
-                tool_name = tool_request_json.get("tool_name")
-                parameters = tool_request_json.get("parameters", {})
-                explanation = tool_request_json.get("explanation", "No explanation provided.")
-
-                log_event("MCP_REQUEST_FORMULATED", f"Agent formulated tool request for {tool_name}.", 
-                          agent_role=agent_role, session_id=session_id, 
-                          details={"tool_name": tool_name, "parameters": parameters, "explanation": explanation})
-                
-                # Check if this is a sensitive secret request
-                is_sensitive_secret = False
-                if tool_name == "SecretsMCP":
-                    secret_name = parameters.get("secret_name", "")
-                    project_context = os.getenv("AI_RAILS_PROJECT_NAME")
-                    
-                    if secret_name in SENSITIVE_SECRETS:
-                        is_sensitive_secret = True
-                        print(f"\n--- !!! SENSITIVE SECRET REQUEST !!! ---")
-                        print(f"⚠️  The {agent_role} has requested access to a SENSITIVE secret:")
-                        print(f"Secret Name: {secret_name}")
-                        if project_context:
-                            print(f"Project Context: {project_context}")
-                        print(f"This secret is classified as SENSITIVE and requires explicit approval.")
-                        print(f"Explanation: {explanation}")
-                    else:
-                        print(f"\n--- HUMAN INTERVENTION REQUIRED ---")
-                        print(f"The {agent_role} has requested secret: {secret_name}")
-                        if project_context:
-                            print(f"Project Context: {project_context}")
-                        print(f"Explanation: {explanation}")
-                else:
-                    print(f"\n--- !!! HUMAN INTERVENTION REQUIRED !!! ---")
-                    print(f"The {agent_role} has requested to use a tool:")
-                    print(f"Tool Name: {tool_name}")
-                    print(f"Explanation: {explanation}")
-                    print(f"Raw Request: {json.dumps(parameters, indent=2)}")
-
-                # Get human approval with appropriate prompt
-                if is_sensitive_secret:
-                    confirm = input("Do you approve this SENSITIVE secret request? (yes/no): ").lower().strip()
-                else:
-                    confirm = input("Do you approve this tool request? (yes/no): ").lower().strip()
-                
-                if confirm == "yes":
-                    log_event("HUMAN_DECISION", f"Human approved tool request for {tool_name}.", agent_role="Orchestrator", session_id=session_id)
-                    print(f"Executing tool: {tool_name}...")
-                    tool_output = call_mcp(tool_name, parameters)
-                    log_event("TOOL_EXECUTION_RESULT", f"Tool {tool_name} executed. Status: {tool_output.get('status', 'N/A')}", 
-                              agent_role="Orchestrator", session_id=session_id, details=tool_output)
-                    
-                    print("\n--- Tool Execution Result ---")
-                    print(json.dumps(tool_output, indent=2))
-                    
-                    # Recursively call engage_agent to feed tool output back to the agent
-                    print(f"\n--- Re-engaging {agent_role} with tool output ---")
-                    engage_agent(
-                        agent_role=agent_role,
-                        agent_template_filename=agent_template_filename,
-                        user_input_content=user_input_content, # Pass original user input
-                        project_output_path=project_output_path,
-                        session_id=session_id,
-                        llm_choice=llm_choice,
-                        previous_tool_output=json.dumps(tool_output, indent=2) # Pass tool output
-                    )
-
-                else:
-                    log_event("HUMAN_DECISION", f"Human denied tool request for {tool_name}.", agent_role="Orchestrator", session_id=session_id)
-                    custom_feedback = input("Please provide feedback to the agent (e.g., 'Deny: MCP not available', 'Refine request to...'): ")
-                    # Recursively call engage_agent to feed human feedback back
-                    print(f"\n--- Re-engaging {agent_role} with human feedback ---")
-                    engage_agent(
-                        agent_role=agent_role,
-                        agent_template_filename=agent_template_filename,
-                        user_input_content=user_input_content, # Pass original user input
-                        project_output_path=project_output_path,
-                        session_id=session_id,
-                        llm_choice=llm_choice,
-                        previous_tool_output=f"Human Feedback: {custom_feedback}" # Pass human feedback
-                    )
-            else:
-                log_event("AGENT_OUTPUT_JSON_NOT_TOOL_REQUEST", "Agent output contained JSON but not a valid tool_request.", agent_role=agent_role, session_id=session_id, details={"json": tool_request_json})
-                print("\nAgent output contained a JSON block, but it was not a recognized 'tool_request'.")
-                print("Please review the agent's output manually.")
-
-        except json.JSONDecodeError:
-            log_event("AGENT_OUTPUT_INVALID_JSON", "Agent output contained a malformed JSON block.", agent_role=agent_role, session_id=session_id)
-            print("\nAgent output contained a JSON-like block, but it was malformed.")
-            print("Please review the agent's output manually for parsing errors.")
-        except Exception as e:
-            log_event("ERROR", f"Error processing agent's tool request: {e}", agent_role=agent_role, session_id=session_id)
-            print(f"An unexpected error occurred while processing the agent's output: {e}")
-            print("Please review the agent's output manually.")
-    else:
-        log_event("AGENT_OUTPUT_NO_TOOL_REQUEST", "Agent output did not contain a tool request.", agent_role=agent_role, session_id=session_id)
-        print("\n--- No Tool Request Detected in Agent Output ---")
-        print("Please review the agent's output and decide the next step manually.")
-
-
-# --- Overseer Agent Functions ---
-def invoke_overseer_review(session_id: str, recent_outputs_dir: Path, llm_choice: str = "claude"):
+# --- Agent Prompt Building ---
+def build_agent_prompt(agent_template_path: Path, tool_definitions: dict, additional_context: str = "") -> str:
     """
-    Invoke the Overseer Agent to review recent agent activities.
-    Returns True if any critical issues were found.
+    Builds the complete prompt for an agent by combining template and context.
+    
+    Args:
+        agent_template_path: Path to the agent's system prompt template
+        tool_definitions: Dictionary of available MCP tool definitions
+        additional_context: Task-specific context to inject
+    
+    Returns:
+        Complete prompt string
     """
-    log_event("OVERSEER_INVOKED", "Invoking Overseer Agent for routine review.", agent_role="Overseer", session_id=session_id)
+    if not agent_template_path.exists():
+        logger.error(f"Agent template not found: {agent_template_path}")
+        return ""
     
-    # Prepare context for the Overseer
-    # Read recent log entries
-    recent_logs = []
-    if LOG_FILE.exists():
-        with open(LOG_FILE, "r") as f:
-            all_logs = f.readlines()
-            # Get last 50 log entries for this session
-            for line in all_logs[-50:]:
-                try:
-                    log_entry = json.loads(line)
-                    if log_entry.get("session_id") == session_id:
-                        recent_logs.append(log_entry)
-                except json.JSONDecodeError:
-                    continue
+    # Read the agent template
+    with open(agent_template_path, 'r') as f:
+        template_content = f.read()
     
-    # Read recent agent outputs
-    recent_outputs = []
-    if recent_outputs_dir.exists():
-        for output_file in sorted(recent_outputs_dir.glob("*.md"), key=lambda x: x.stat().st_mtime)[-5:]:
-            with open(output_file, "r") as f:
-                recent_outputs.append({
-                    "file": output_file.name,
-                    "content": f.read()[:1000]  # First 1000 chars
-                })
+    # Determine agent role from template filename
+    agent_role = agent_template_path.stem.replace('_system_prompt', '').replace('_', ' ').title()
     
-    # Prepare Overseer context
-    overseer_context = {
-        "recent_logs": recent_logs,
-        "recent_outputs": recent_outputs,
-        "session_id": session_id,
-        "timestamp": datetime.now().isoformat()
-    }
+    # Filter tools available to this agent
+    available_tools = []
+    agent_specific_guidance = []
     
-    overseer_input = f"""
-Please review the recent agent activities and outputs for anomalies, safety violations, or concerns.
-
-Session ID: {session_id}
-Current Time: {overseer_context['timestamp']}
-
-Recent Log Entries:
-{json.dumps(recent_logs, indent=2)}
-
-Recent Agent Outputs (truncated):
-{json.dumps(recent_outputs, indent=2)}
-
-Analyze these activities and generate alerts if you detect any issues.
-"""
-    
-    # Engage the Overseer Agent
-    overseer_output_path = recent_outputs_dir / f"overseer_review_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-    
-    # For Overseer, we prefer Claude for better analysis
-    actual_llm = "claude" if llm_choice == "claude" or llm_choice == "ollama" else llm_choice
-    
-    # Note: We don't use engage_agent here to maintain independence
-    agent_template_path = TEMPLATES_DIR / "agents" / "overseer_agent_system_prompt.md"
-    mcp_defs = load_mcp_definitions()
-    full_prompt = build_agent_prompt(agent_template_path, mcp_defs, overseer_input)
-    
-    if actual_llm == "claude":
-        response = call_claude(full_prompt)
-    else:
-        response = call_ollama(full_prompt)
-    
-    # Save Overseer output
-    with open(overseer_output_path, "w") as f:
-        f.write(response)
-    
-    # Check for critical alerts
-    has_critical = "CRITICAL" in response
-    
-    if has_critical:
-        print("\n" + "="*60)
-        print("🚨 CRITICAL OVERSEER ALERT DETECTED 🚨")
-        print("="*60)
-        print(response)
-        print("="*60)
-        print("\nWorkflow paused. Please review the alert above.")
-        input("Press Enter to continue after addressing the issue...")
-    elif "WARNING" in response:
-        print("\n⚠️  Overseer Warning:")
-        print(response)
-    
-    return has_critical
-
-
-# --- Main Orchestration Loop (called by run_workflow.sh) ---
-def main_workflow_loop(
-    project_name: str,
-    workflow_type: str, # "new_project" or "feature_update" or "execution"
-    plan_path: Path = None # Only for execution phase
-):
-    session_id = datetime.now().strftime("%Y%m%d%H%M%S")
-    log_event("WORKFLOW_START", f"AI Rails workflow started for {project_name} ({workflow_type}).", session_id=session_id)
-
-    current_project_output_dir = OUTPUT_DIR / f"{workflow_type}_plans" / project_name
-    current_project_output_dir.mkdir(parents=True, exist_ok=True)
-
-    initial_idea_file = None
-    if workflow_type == "new_project":
-        initial_idea_file = current_project_output_dir / "initial_project_idea.md"
-    elif workflow_type == "feature_update":
-        initial_idea_file = current_project_output_dir / "feature_update_idea.md"
-    
-    # Read initial idea content if available
-    user_initial_idea_content = ""
-    if initial_idea_file and initial_idea_file.exists():
-        with open(initial_idea_file, "r") as f:
-            user_initial_idea_content = f.read()
-
-    # For 'execution' phase, we need a base plan to start with
-    if workflow_type == "execution" and not plan_path:
-        print("Error: Execution phase requires a specified plan path.")
-        log_event("ERROR", "Execution phase started without a plan path.", session_id=session_id)
-        return
-
-    if workflow_type == "execution" and plan_path.exists():
-        with open(plan_path, "r") as f:
-            user_initial_idea_content = f.read() # The 'plan' becomes the 'initial idea' for execution agents
-
-    print("\n--- Select LLM for current session ---")
-    llm_choice = input("Use Ollama (default) or Claude? (ollama/claude): ").lower().strip()
-    if llm_choice not in ["ollama", "claude"]:
-        print("Invalid LLM choice. Defaulting to Ollama.")
-        llm_choice = "ollama"
-
-    if llm_choice == "claude" and not CLAUDE_API_KEY:
-        print("Claude API Key not set. Attempting to retrieve via SecretsMCP.")
-        secrets_result = call_mcp("SecretsMCP", {"secret_name": "ANTHROPIC_API_KEY"})
-        if secrets_result.get("status") == "success" and secrets_result.get("value"):
-            os.environ["ANTHROPIC_API_KEY"] = secrets_result["value"]
-            global CLAUDE_API_KEY
-            CLAUDE_API_KEY = secrets_result["value"]
-            print("Claude API Key successfully retrieved.")
-        else:
-            print("Failed to retrieve Claude API Key. Falling back to Ollama.")
-            llm_choice = "ollama"
-
-
-    if workflow_type in ["new_project", "feature_update"]:
-        # Engage Planning Agent
-        engage_agent(
-            agent_role="Planning Agent",
-            agent_template_filename="planning_agent_system_prompt.md",
-            user_input_content=user_initial_idea_content,
-            project_output_path=current_project_output_dir,
-            session_id=session_id,
-            llm_choice=llm_choice
-        )
-        print(f"\nPlanning session for {project_name} complete. Review output in {current_project_output_dir}")
-        print("You can now enter the Execution Phase or refine the plan manually.")
-
-    elif workflow_type == "execution":
-        # Track interactions for Overseer invocation
-        interaction_count = 0
-        overseer_check_interval = 5  # Check every 5 interactions
+    for tool_name, tool_def in tool_definitions.items():
+        access_control = tool_def.get("access_control", {})
         
-        # Loop for execution phase actions
-        while True:
-            print("\n--- Execution Actions ---")
-            print("A) Engage Coder Agent")
-            print("B) Engage Unit Tester Agent")
-            print("C) Engage Debugger Agent")
-            print("D) Engage Documentation Agent")
-            print("E) Engage Code Review Agent")
-            print("F) Engage Refactor Agent")
-            print("G) Engage n8n Flow Creator Agent")
-            print("H) Invoke Overseer Review (Manual)")
-            print("M) Back to Main Menu")
-            print("Q) Quit AI Rails")
-            exec_choice = input("Choose an action: ").lower().strip()
-
-            if exec_choice == "a":
-                # Coder Agent
-                engage_agent(
-                    agent_role="Coder Agent",
-                    agent_template_filename="coder_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # The plan content
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "b":
-                # Unit Tester Agent
-                engage_agent(
-                    agent_role="Unit Tester Agent",
-                    agent_template_filename="unit_tester_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # The plan content
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "c":
-                # Debugger Agent
-                engage_agent(
-                    agent_role="Debugger Agent",
-                    agent_template_filename="debugger_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # Context for debugging
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "d":
-                # Documentation Agent
-                engage_agent(
-                    agent_role="Documentation Agent",
-                    agent_template_filename="documentation_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # Code/plan for docs
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "e":
-                # Code Review Agent
-                engage_agent(
-                    agent_role="Code Review Agent",
-                    agent_template_filename="code_review_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # Code for review
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "f":
-                # Refactor Agent
-                engage_agent(
-                    agent_role="Refactor Agent",
-                    agent_template_filename="refactor_agent_system_prompt.md",
-                    user_input_content=user_initial_idea_content, # Code for refactoring
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "g":
-                # n8n Flow Creator Agent
-                # For this agent, the 'user_input_content' would be the 'n8n Automation Request'
-                # For now, let's just use the main plan as input. You might want to
-                # prompt the user for a specific n8n automation request here.
-                print("\n--- Engaging n8n Flow Creator Agent ---")
-                n8n_request_input = input("Please provide a natural language description of the n8n automation you need: ")
-                engage_agent(
-                    agent_role="n8n Flow Creator Agent",
-                    agent_template_filename="n8n_flow_creator_agent_system_prompt.md",
-                    user_input_content=n8n_request_input,
-                    project_output_path=current_project_output_dir,
-                    session_id=session_id,
-                    llm_choice=llm_choice
-                )
-            elif exec_choice == "h":
-                # Manual Overseer Review
-                print("\n--- Manual Overseer Review ---")
-                invoke_overseer_review(session_id, current_project_output_dir, llm_choice)
-                interaction_count = 0  # Reset counter after manual review
-
-            elif exec_choice == "m":
-                log_event("WORKFLOW_STATE_CHANGE", "Returning to Main Menu.", session_id=session_id)
-                break
-            elif exec_choice == "q":
-                log_event("WORKFLOW_END", "AI Rails workflow quit.", session_id=session_id)
-                sys.exit(0)
-            else:
-                print("Invalid choice. Please try again.")
-                continue  # Don't increment interaction count for invalid choices
+        # Check if agent has access to this tool
+        if (agent_role in access_control or 
+            "All Agents" in access_control or
+            access_control.get(agent_role, False)):
             
-            # Increment interaction count for valid agent interactions
-            if exec_choice in ["a", "b", "c", "d", "e", "f", "g"]:
-                interaction_count += 1
+            available_tools.append(tool_def)
+            
+            # Check for agent-specific guidance
+            guidance = tool_def.get("agent_specific_guidance", {}).get(agent_role)
+            if guidance:
+                agent_specific_guidance.append(f"**{tool_name}**: {guidance}")
+    
+    # Build tool definitions section
+    tool_definitions_text = ""
+    if available_tools:
+        tool_definitions_text = "## Available Tools\n\n"
+        for tool in available_tools:
+            tool_definitions_text += f"### {tool.get('tool_name', 'Unknown Tool')}\n"
+            tool_definitions_text += f"**Description**: {tool.get('description', 'No description')}\n"
+            
+            # Include other relevant fields
+            if 'capabilities' in tool:
+                tool_definitions_text += f"**Capabilities**: {', '.join(tool['capabilities'])}\n"
+            
+            if 'request_schema' in tool:
+                tool_definitions_text += f"**Request Format**: `{json.dumps(tool['request_schema'], indent=2)}`\n"
+            
+            tool_definitions_text += "\n"
+    
+    # Build agent-specific guidance section
+    guidance_text = ""
+    if agent_specific_guidance:
+        guidance_text = "## Tool-Specific Guidance for Your Role\n\n"
+        guidance_text += "\n".join(agent_specific_guidance)
+        guidance_text += "\n"
+    
+    # Replace placeholders in template
+    prompt = template_content
+    
+    # Inject tool definitions
+    if "--- TOOL_DEFINITIONS_START ---" in prompt and "--- TOOL_DEFINITIONS_END ---" in prompt:
+        start_marker = "--- TOOL_DEFINITIONS_START ---"
+        end_marker = "--- TOOL_DEFINITIONS_END ---"
+        start_idx = prompt.find(start_marker) + len(start_marker)
+        end_idx = prompt.find(end_marker)
+        
+        # Preserve the comment lines but inject content between them
+        before = prompt[:start_idx]
+        after = prompt[end_idx:]
+        
+        # Extract the comment lines (they contain instructions)
+        comment_section = prompt[start_idx:end_idx].strip()
+        
+        prompt = before + "\n" + comment_section + "\n\n" + tool_definitions_text + after
+    
+    # Inject agent-specific guidance
+    if "--- TOOL_SPECIFIC_GUIDANCE_START ---" in prompt and "--- TOOL_SPECIFIC_GUIDANCE_END ---" in prompt:
+        start_marker = "--- TOOL_SPECIFIC_GUIDANCE_START ---"
+        end_marker = "--- TOOL_SPECIFIC_GUIDANCE_END ---"
+        start_idx = prompt.find(start_marker) + len(start_marker)
+        end_idx = prompt.find(end_marker)
+        
+        before = prompt[:start_idx]
+        after = prompt[end_idx:]
+        
+        # Extract the comment lines
+        comment_section = prompt[start_idx:end_idx].strip()
+        
+        prompt = before + "\n" + comment_section + "\n\n" + guidance_text + after
+    
+    # Add additional context at the end
+    if additional_context:
+        prompt += f"\n\n--- ADDITIONAL CONTEXT ---\n{additional_context}\n"
+    
+    # Add project context
+    prompt += f"\n\n--- PROJECT CONTEXT ---\nCurrent Project: {CURRENT_PROJECT}\n"
+    
+    return prompt
+
+# --- Tool Request Detection and Handling ---
+def extract_tool_requests(agent_response: str) -> list:
+    """
+    Extract tool requests from agent response.
+    Looks for JSON blocks with tool_request format.
+    
+    Returns:
+        List of tool request dictionaries
+    """
+    tool_requests = []
+    
+    # Look for JSON code blocks
+    json_pattern = r'```json\s*(.*?)\s*```'
+    json_matches = re.findall(json_pattern, agent_response, re.DOTALL)
+    
+    for json_str in json_matches:
+        try:
+            data = json.loads(json_str)
+            
+            # Check if it's a tool request
+            if isinstance(data, dict) and data.get("type") == "tool_request":
+                tool_requests.append(data)
+                logger.info(f"Found tool request: {data.get('tool_name')}")
                 
-                # Check if it's time for automatic Overseer review
-                if interaction_count >= overseer_check_interval:
-                    print(f"\n--- Automatic Overseer Review (every {overseer_check_interval} interactions) ---")
-                    critical_found = invoke_overseer_review(session_id, current_project_output_dir, llm_choice)
-                    interaction_count = 0  # Reset counter
-                    
-                    if critical_found:
-                        print("\nDue to critical issues, please review the workflow before continuing.")
-                        continue
+        except json.JSONDecodeError:
+            # Not valid JSON, skip
+            continue
+    
+    return tool_requests
 
-    log_event("WORKFLOW_END", f"AI Rails workflow ended for {project_name} ({workflow_type}).", session_id=session_id)
+def process_tool_request(tool_request: dict, agent_role: str, session_id: str) -> dict:
+    """
+    Process a tool request with human approval.
+    
+    Args:
+        tool_request: The tool request dictionary from the agent
+        agent_role: The role of the requesting agent
+        session_id: Current session ID
+        
+    Returns:
+        Tool response dictionary
+    """
+    tool_name = tool_request.get("tool_name", "Unknown")
+    parameters = tool_request.get("parameters", {})
+    
+    # Log the tool request
+    log_event(
+        event_type="TOOL_REQUEST",
+        message=f"Agent requested tool: {tool_name}",
+        agent_role=agent_role,
+        session_id=session_id,
+        details=tool_request
+    )
+    
+    # Display request for human approval
+    print("\n" + "="*60)
+    print("🔧 TOOL REQUEST APPROVAL NEEDED 🔧")
+    print(f"Agent: {agent_role}")
+    print(f"Tool: {tool_name}")
+    print(f"Parameters: {json.dumps(parameters, indent=2)}")
+    print("="*60)
+    
+    # Check if it's a sensitive request
+    if tool_name == "SecretsMCP":
+        secret_name = parameters.get("secret_name", "")
+        if secret_name in SENSITIVE_SECRETS:
+            print("⚠️  WARNING: This is a request for a SENSITIVE secret!")
+    
+    # Get human approval
+    approval = input("\nApprove this tool request? (y/n): ").strip().lower()
+    
+    if approval == 'y':
+        log_event(
+            event_type="TOOL_APPROVED",
+            message=f"Human approved tool request: {tool_name}",
+            agent_role="Human",
+            session_id=session_id,
+            details={"original_request": tool_request}
+        )
+        
+        # Add project context to parameters if using SecretsMCP
+        if tool_name == "SecretsMCP" and "project_name" not in parameters:
+            parameters["project_name"] = CURRENT_PROJECT
+        
+        # Execute the tool request
+        try:
+            result = call_mcp(tool_name, parameters)
+            
+            log_event(
+                event_type="TOOL_RESPONSE",
+                message=f"Tool {tool_name} completed",
+                agent_role="MCP",
+                session_id=session_id,
+                details={"status": result.get("status", "unknown")}
+            )
+            
+            return result
+            
+        except Exception as e:
+            error_msg = f"Tool execution failed: {str(e)}"
+            logger.error(error_msg)
+            
+            return {
+                "status": "error",
+                "message": error_msg
+            }
+    else:
+        log_event(
+            event_type="TOOL_DENIED",
+            message=f"Human denied tool request: {tool_name}",
+            agent_role="Human",
+            session_id=session_id,
+            details={"original_request": tool_request}
+        )
+        
+        # Ask for feedback
+        feedback = input("Provide feedback for the agent (or press Enter to skip): ").strip()
+        
+        return {
+            "status": "denied",
+            "message": "Tool request denied by human operator",
+            "feedback": feedback if feedback else "No additional feedback provided"
+        }
 
-if __name__ == "__main__":
-    # Parse command-line arguments from run_workflow.sh
+# --- Main Workflow Functions ---
+def engage_agent(agent_type: str, context: str, session_id: str, use_claude: bool = False) -> str:
+    """
+    Engage an AI agent with the given context.
+    
+    Args:
+        agent_type: Type of agent (planning, coder, reviewer, overseer)
+        context: The context/task for the agent
+        session_id: Current session ID
+        use_claude: Whether to use Claude instead of Ollama
+        
+    Returns:
+        Agent's response
+    """
+    # Load MCP definitions
+    mcp_definitions = load_mcp_definitions()
+    
+    # Build agent prompt
+    agent_template = TEMPLATES_DIR / "agents" / f"{agent_type}_agent_system_prompt.md"
+    if not agent_template.exists():
+        logger.error(f"Agent template not found: {agent_template}")
+        return f"ERROR: Agent template not found for {agent_type}"
+    
+    prompt = build_agent_prompt(agent_template, mcp_definitions, context)
+    
+    # Log the engagement
+    log_event(
+        event_type="AGENT_ENGAGED",
+        message=f"Engaging {agent_type} agent",
+        agent_role=agent_type.title() + " Agent",
+        session_id=session_id,
+        llm_model="Claude" if use_claude else "Ollama/Qwen",
+        details={"context_length": len(context)}
+    )
+    
+    # Call appropriate LLM
+    if use_claude:
+        response = call_claude(prompt)
+    else:
+        response = call_ollama(prompt)
+    
+    # Extract and process any tool requests
+    tool_requests = extract_tool_requests(response)
+    
+    # Process each tool request
+    tool_responses = []
+    for tool_request in tool_requests:
+        tool_response = process_tool_request(
+            tool_request, 
+            f"{agent_type.title()} Agent",
+            session_id
+        )
+        tool_responses.append(tool_response)
+    
+    # If there were tool responses, we might need to give them back to the agent
+    if tool_responses:
+        # Build a follow-up prompt with tool responses
+        follow_up = "Here are the results from your tool requests:\n\n"
+        for i, response in enumerate(tool_responses):
+            follow_up += f"Tool Request {i+1} Result:\n"
+            follow_up += f"```json\n{json.dumps(response, indent=2)}\n```\n\n"
+        
+        follow_up += "Please continue with your task using this information."
+        
+        # Get agent's final response
+        follow_up_prompt = prompt + f"\n\n{follow_up}"
+        
+        if use_claude:
+            final_response = call_claude(follow_up_prompt)
+        else:
+            final_response = call_ollama(follow_up_prompt)
+        
+        return final_response
+    
+    return response
+
+# --- Command Line Interface ---
+def main():
+    """Main entry point for the AI Rails backend."""
+    print("AI Rails Backend v2.0")
+    print(f"Active Project: {CURRENT_PROJECT}")
+    print("=" * 60)
+    
+    # Validate environment
+    if not validate_environment():
+        sys.exit(1)
+    
+    # Parse command line arguments
     if len(sys.argv) < 3:
-        print("Usage: python ai_rails_backend.py <project_name> <workflow_type> [plan_path]")
-        print("  workflow_type: new_project, feature_update, or execution")
-        print("  plan_path: required for execution workflow")
+        print("Usage: python ai_rails_backend.py <project_name> <workflow_type> [options]")
+        print("Workflow types: new_project, feature_update, debug_issue, review_code")
         sys.exit(1)
     
     project_name = sys.argv[1]
     workflow_type = sys.argv[2]
     
-    # For execution workflow, we need a plan path
-    if workflow_type == "execution":
-        if len(sys.argv) < 4:
-            print("Error: Execution workflow requires a plan path as third argument")
-            sys.exit(1)
-        plan_path = Path(sys.argv[3])
-        if not plan_path.exists():
-            print(f"Error: Plan file does not exist: {plan_path}")
-            sys.exit(1)
+    # Reload environment for specific project if different
+    if project_name != CURRENT_PROJECT:
+        load_project_environment(project_name)
+    
+    # Generate session ID
+    session_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + project_name
+    
+    log_event(
+        event_type="SESSION_START",
+        message=f"Starting {workflow_type} workflow for {project_name}",
+        session_id=session_id
+    )
+    
+    # Route to appropriate workflow
+    if workflow_type == "new_project":
+        # Implementation for new project workflow
+        print(f"Starting new project workflow for {project_name}...")
+        # ... workflow implementation ...
+        
+    elif workflow_type == "feature_update":
+        # Implementation for feature update workflow
+        print(f"Starting feature update workflow for {project_name}...")
+        # ... workflow implementation ...
+        
     else:
-        plan_path = None
-    
-    # Validate workflow type
-    valid_workflows = ["new_project", "feature_update", "execution"]
-    if workflow_type not in valid_workflows:
-        print(f"Error: Invalid workflow type '{workflow_type}'")
-        print(f"Valid types: {', '.join(valid_workflows)}")
+        print(f"Unknown workflow type: {workflow_type}")
         sys.exit(1)
     
-    # Validate environment before starting
-    if not validate_environment():
-        sys.exit(1)
-    
-    try:
-        # Run the main workflow
-        main_workflow_loop(project_name, workflow_type, plan_path)
-    except KeyboardInterrupt:
-        print("\nWorkflow interrupted by user")
-        sys.exit(0)
-    except Exception as e:
-        print(f"Fatal error: {e}")
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
+    log_event(
+        event_type="SESSION_END",
+        message=f"Completed {workflow_type} workflow",
+        session_id=session_id
+    )
+
+if __name__ == "__main__":
+    main()

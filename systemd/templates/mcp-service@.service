@@ -1,0 +1,66 @@
+[Unit]
+Description=AI Rails %i MCP Service
+After=network.target
+Documentation=https://github.com/yourusername/ai-rails/docs/MCP_DEPLOYMENT.md
+
+[Service]
+Type=simple
+User=mcp-service
+Group=mcp-service
+WorkingDirectory=/opt/mcp-services/%i
+
+# Security Hardening
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RemoveIPC=yes
+
+# Allow writing to cache directory only
+ReadWritePaths=/opt/mcp-services/%i/cache /opt/mcp-services/%i/logs
+
+# Network restrictions - only bind to internal interface
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressAllow=10.0.0.0/24 192.168.1.0/24 127.0.0.1/8
+
+# Environment
+Environment="MCP_SERVICE_NAME=%i"
+Environment="HOST=10.0.0.2"
+Environment="LOG_LEVEL=INFO"
+EnvironmentFile=/opt/mcp-services/%i/.env
+EnvironmentFile=-/home/workhorse/.config/mcp/.env
+
+# Resource Limits
+MemoryMax=1G
+MemoryHigh=768M
+CPUQuota=50%
+TasksMax=100
+
+# Python Virtual Environment
+ExecStartPre=/opt/mcp-services/%i/venv/bin/python -m pip install --quiet --upgrade pip
+ExecStartPre=/opt/mcp-services/%i/venv/bin/python -m pip install --quiet -r /opt/mcp-services/%i/requirements.txt
+ExecStart=/opt/mcp-services/%i/venv/bin/python /opt/mcp-services/%i/server.py
+
+# Restart Policy
+Restart=on-failure
+RestartSec=10
+StartLimitBurst=3
+StartLimitIntervalSec=60
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mcp-%i
+
+[Install]
+WantedBy=multi-user.target
