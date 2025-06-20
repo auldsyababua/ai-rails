@@ -46,9 +46,9 @@ personal-config/
 # .ai-rails/mcp_definitions/
 # .ai-rails/.env
 
-# Test files
-test_*.py
-*_test.py
+# Test files (exclude only in root, not in tests/)
+/test_*.py
+/*_test.py
 
 # Backup files
 *.backup

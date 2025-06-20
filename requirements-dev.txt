@@ -1,0 +1,21 @@
+# Testing Framework Dependencies
+pytest==7.4.0
+pytest-cov==4.1.0
+pytest-asyncio==0.21.0
+pytest-subprocess==1.5.0
+pytest-mock==3.11.0
+pytest-timeout==2.1.0
+pytest-xdist==3.3.0  # parallel execution
+responses==0.23.0    # HTTP mocking
+freezegun==1.2.0    # time mocking
+hypothesis==6.82.0   # property-based testing
+faker==19.2.0       # test data generation
+
+# Code Quality Tools
+flake8==6.0.0
+black==23.7.0
+isort==5.12.0
+mypy==1.4.1
+
+# Coverage Reporting
+codecov==2.1.13
