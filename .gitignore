@@ -58,3 +58,11 @@ personal-config/
 # Scratch directory (for temporary work)
 scratch/
 !scratch/README.md
+
+# Sensitive access scripts (DO NOT COMMIT)
+scripts/generate-access-key.sh
+scripts/friend-setup.sh
+scripts/*-access-*.sh
+.ai-rails-access-keys/
+*-access-key
+*-access-key.pub

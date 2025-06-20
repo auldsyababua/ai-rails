@@ -38,30 +38,43 @@ curl http://100.115.174.127:8005/health
 python scratch/test-systemd-integration.py
 ```
 
-## 2. Secure Friend Access via SSH Tunnel
+## 2. Secure Friend Access via Time-Limited Keys
 
-For your trusted friend to access the MCP services, set up an SSH tunnel:
+For trusted friends to access the MCP services, use the secure key management system:
 
-### Option A: Direct SSH Tunnel (Recommended)
+### Generating Time-Limited Access Keys
 
-**On your friend's machine:**
+**For the repository owner (Colin):**
 ```bash
-# Create SSH tunnel to access MCP services
-ssh -L 8003:10.0.0.2:8003 -L 8005:10.0.0.2:8005 -L 11434:10.0.0.2:11434 workhorse@100.115.174.127
+# Generate a 7-day access key for a friend
+./scripts/generate-access-key.sh generate john 7
 
-# In another terminal, test access:
-curl http://localhost:8003/health
-curl http://localhost:8005/health
+# List all active keys
+./scripts/generate-access-key.sh list
+
+# Revoke a key immediately
+./scripts/generate-access-key.sh revoke ai-rails-john-20250620_131234
+
+# Clean up all expired keys
+./scripts/generate-access-key.sh cleanup-expired
 ```
 
-**Friend's AI Rails configuration:**
-```bash
-# Friend's .env file
-OLLAMA_BASE_URL=http://localhost:11434
-CODEBASE_SUMMARY_MCP_URL=http://localhost:8003
-SECRETS_MCP_URL=http://localhost:8005
-SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fda494326
-```
+**For your friend:**
+1. Colin will send you:
+   - A private SSH key (valid for limited time)
+   - An authentication token
+   - The setup template script
+
+2. Set environment variables with the provided values:
+   ```bash
+   export AI_RAILS_SSH_KEY='<private-key-from-colin>'
+   export AI_RAILS_AUTH_TOKEN='<auth-token-from-colin>'
+   ```
+
+3. Run the setup template:
+   ```bash
+   ./friend-setup-template.sh
+   ```
 
 ### Option B: Tailscale Shared Access
 
@@ -72,11 +85,11 @@ SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fd
 
 2. **Friend uses Tailscale IPs directly:**
    ```bash
-   # Friend's .env file
+   # Friend's .env file (auth token provided separately)
    OLLAMA_BASE_URL=http://100.115.174.127:11434
    CODEBASE_SUMMARY_MCP_URL=http://100.115.174.127:8003
    SECRETS_MCP_URL=http://100.115.174.127:8005
-   SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fda494326
+   SECRETS_MCP_AUTH_TOKEN=<provided-by-colin>
    ```
 
 ### Option C: Ngrok Tunnel (Easiest for Friend)
@@ -99,11 +112,11 @@ ngrok http 11434 --subdomain=yourname-ollama &
 
 **Friend's configuration:**
 ```bash
-# Friend's .env file
+# Friend's .env file (auth token provided separately)
 OLLAMA_BASE_URL=https://yourname-ollama.ngrok.io
 CODEBASE_SUMMARY_MCP_URL=https://yourname-codebase.ngrok.io
 SECRETS_MCP_URL=https://yourname-secrets.ngrok.io
-SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fda494326
+SECRETS_MCP_AUTH_TOKEN=<provided-by-colin>
 ```
 
 ## 3. Security Considerations
@@ -120,35 +133,20 @@ SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fd
 3. **Time-Limited Access**: Consider setting up temporary access tokens
 4. **Network Monitoring**: Monitor bandwidth usage and connection patterns
 
-## 4. Setup Script for Friend
+## 4. Key Management Best Practices
 
-Create this script for your friend to easily set up access:
+### For Repository Owner
+- Generate keys with appropriate expiration times
+- Keep track of issued keys using the management script
+- Regularly run cleanup to remove expired keys
+- Consider rotating the MCP auth token periodically
+- Monitor access logs for unusual activity
 
-```bash
-#!/bin/bash
-# friend-setup.sh - Easy setup for AI Rails remote access
-
-echo "Setting up AI Rails remote access..."
-
-# Method 1: SSH Tunnel (most secure)
-echo "Starting SSH tunnels to Colin's MCP services..."
-ssh -f -N -L 8003:10.0.0.2:8003 -L 8005:10.0.0.2:8005 -L 11434:10.0.0.2:11434 workhorse@100.115.174.127
-
-# Create environment file
-cat > .env << EOF
-# AI Rails Remote Access Configuration
-OLLAMA_BASE_URL=http://localhost:11434
-CODEBASE_SUMMARY_MCP_URL=http://localhost:8003
-SECRETS_MCP_URL=http://localhost:8005
-SECRETS_MCP_AUTH_TOKEN=eeae2b65a08724e0ea7f19f79a66f12fb9d180db9de0430c46a2c27fda494326
-EOF
-
-echo "Testing connectivity..."
-curl -s http://localhost:8003/health && echo "✅ CodebaseSummaryMCP accessible"
-curl -s http://localhost:8005/health && echo "✅ SecretsMCP accessible"
-
-echo "Setup complete! You can now use AI Rails with Colin's MCP services."
-```
+### For Friends/Collaborators  
+- Keep your private key secure
+- Never share your access credentials
+- Report any issues to the repository owner
+- Be aware of your key expiration date
 
 ## 5. Troubleshooting
 
