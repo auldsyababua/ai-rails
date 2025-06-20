@@ -38,45 +38,83 @@ curl http://100.115.174.127:8005/health
 python scratch/test-systemd-integration.py
 ```
 
-## 2. Secure Friend Access via Time-Limited Keys
+## 2. Secure Friend Access via Self-Renewing Keys
 
-For trusted friends to access the MCP services, use the secure key management system:
+For trusted friends, use the self-renewing key system that allows them to extend their own access without constant management.
 
-### Generating Time-Limited Access Keys
+### Option A: Self-Renewing Keys (Recommended)
 
-**For the repository owner (Colin):**
+Perfect for ongoing collaborations - friends can renew their own access while maintaining security.
+
+**Initial Setup (Repository Owner):**
 ```bash
-# Generate a 7-day access key for a friend
-./scripts/generate-access-key.sh generate john 7
+# One-time installation of renewal handler on workhorse
+./scripts/install-renewal-handler.sh
 
-# List all active keys
-./scripts/generate-access-key.sh list
+# Generate self-renewing key (7 days, 12 renewals max = 3 months)
+./scripts/self-renewing-access.sh generate john 7 12
 
-# Revoke a key immediately
-./scripts/generate-access-key.sh revoke ai-rails-john-20250620_131234
-
-# Clean up all expired keys
-./scripts/generate-access-key.sh cleanup-expired
+# Or custom periods (14 days, 6 renewals = 3 months)
+./scripts/self-renewing-access.sh generate sarah 14 6
 ```
 
-**For your friend:**
-1. Colin will send you:
-   - A private SSH key (valid for limited time)
-   - An authentication token
-   - The setup template script
+**Management Commands:**
+```bash
+# Check friend's renewal history
+./scripts/self-renewing-access.sh status john
 
-2. Set environment variables with the provided values:
+# List all renewable keys
+./scripts/self-renewing-access.sh list
+
+# Revoke if needed
+./scripts/self-renewing-access.sh revoke ai-rails-john-20250620_131234
+```
+
+**For Your Friend:**
+1. Colin sends you:
+   - Private SSH key
+   - Personal renewal script (`renew-my-access.sh`)
+   - Authentication token
+
+2. Initial setup:
    ```bash
-   export AI_RAILS_SSH_KEY='<private-key-from-colin>'
-   export AI_RAILS_AUTH_TOKEN='<auth-token-from-colin>'
+   # Save SSH key
+   chmod 600 ~/.ssh/ai-rails-access
+   
+   # Make renewal script executable
+   chmod +x renew-my-access.sh
+   
+   # Set auth token
+   export AI_RAILS_AUTH_TOKEN='<token-from-colin>'
    ```
 
-3. Run the setup template:
+3. Renew access before expiration:
    ```bash
-   ./friend-setup-template.sh
+   ./renew-my-access.sh
+   # Output: ✅ Access renewed for 7 more days!
    ```
 
-### Option B: Tailscale Shared Access
+**Benefits:**
+- No need to contact Colin for renewals
+- Automatically expires if not used
+- Limited renewal count prevents indefinite access
+- Full audit trail of all renewals
+
+### Option B: Traditional Time-Limited Keys
+
+For one-time or short-term access without renewal capability.
+
+**For the repository owner:**
+```bash
+# Generate fixed-duration key
+./scripts/generate-access-key.sh generate visitor 3
+
+# List and manage
+./scripts/generate-access-key.sh list
+./scripts/generate-access-key.sh revoke <key-name>
+```
+
+### Option C: Tailscale Shared Access
 
 1. **Add friend to your Tailscale network:**
    - Go to Tailscale admin console
@@ -92,7 +130,7 @@ For trusted friends to access the MCP services, use the secure key management sy
    SECRETS_MCP_AUTH_TOKEN=<provided-by-colin>
    ```
 
-### Option C: Ngrok Tunnel (Easiest for Friend)
+### Option D: Ngrok Tunnel (Easiest Setup)
 
 **On your AI Workhorse:**
 ```bash
@@ -122,16 +160,20 @@ SECRETS_MCP_AUTH_TOKEN=<provided-by-colin>
 ## 3. Security Considerations
 
 ### For Friend Access
-- **SSH Key Authentication**: Friend should use SSH keys, not passwords
+- **SSH Key Authentication**: All access via SSH keys, no passwords
+- **Self-Renewing Keys**: Friends can extend access themselves up to configured limit
+- **Automatic Expiration**: Keys expire after inactivity period
 - **Limited Scope**: Only MCP services exposed, not full system access
 - **API Key Protection**: SecretsMCP requires authentication token
-- **Audit Logging**: All MCP calls are logged with human approval
+- **Audit Logging**: All MCP calls logged with human approval, all renewals tracked
 
 ### Best Practices
-1. **Rotate API Keys**: Change auth tokens periodically
-2. **Monitor Usage**: Check logs regularly for suspicious activity
-3. **Time-Limited Access**: Consider setting up temporary access tokens
-4. **Network Monitoring**: Monitor bandwidth usage and connection patterns
+1. **Use Self-Renewing Keys**: For trusted collaborators, reduces management overhead
+2. **Set Appropriate Limits**: Configure renewal periods and max counts based on trust level
+3. **Monitor Renewals**: Check renewal logs regularly for patterns
+4. **Rotate API Keys**: Change auth tokens periodically
+5. **Review Active Keys**: Run `./self-renewing-access.sh list` weekly
+6. **Automatic Cleanup**: Expired keys are removed daily at 3 AM
 
 ## 4. Key Management Best Practices
 
@@ -150,6 +192,22 @@ SECRETS_MCP_AUTH_TOKEN=<provided-by-colin>
 
 ## 5. Troubleshooting
 
+### Self-Renewing Key Issues
+```bash
+# Friend's renewal fails
+./renew-my-access.sh
+# Error: Access expired or not working
+
+# Owner checks status
+./self-renewing-access.sh status john
+
+# Owner checks renewal logs on server
+ssh workhorse@10.0.0.2 "grep john ~/.ai-rails-renewals.log"
+
+# If max renewals reached, generate new key
+./self-renewing-access.sh generate john 7 12
+```
+
 ### Connection Issues
 ```bash
 # Check if tunnels are active
@@ -164,8 +222,21 @@ curl -v http://localhost:8005/health
 ### Authentication Issues
 - Verify auth token matches the one on workhorse
 - Check that SecretsMCP is running: `ssh workhorse@100.115.174.127 "sudo systemctl status mcp-service@secrets-mcp"`
+- For renewable keys, check token in renewal script matches server
 
 ### Network Issues
 - Ensure Tailscale is running: `tailscale status`
 - Check firewall rules don't block the ports
 - Verify services are binding to 0.0.0.0, not just localhost
+
+### Key Management Issues
+```bash
+# List all renewable keys
+./self-renewing-access.sh list
+
+# Check for expired keys on server
+ssh workhorse@10.0.0.2 "grep RENEWABLE ~/.ssh/authorized_keys | grep -v '#'"
+
+# Force cleanup of expired keys
+ssh workhorse@10.0.0.2 "/home/workhorse/cleanup-expired-keys.sh"
+```

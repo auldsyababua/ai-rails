@@ -233,3 +233,7 @@ After migration:
 3. Monitor service performance
 4. Set up log rotation if needed
 5. Configure backups for `/opt/mcp-services/`
+6. Set up remote access for collaborators:
+   - Install renewal handler: `./scripts/install-renewal-handler.sh`
+   - Generate self-renewing keys: `./scripts/self-renewing-access.sh generate friend 7 12`
+   - See `/docs/REMOTE_ACCESS.md` for full details
