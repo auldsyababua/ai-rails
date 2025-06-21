@@ -1,0 +1,3 @@
+#!/bin/bash
+# Use the Claude-integrated workflow
+exec "$(dirname "$0")/run_workflow_claude.sh" "$@"

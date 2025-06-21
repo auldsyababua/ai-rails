@@ -29,7 +29,7 @@ All notable changes to AI Rails will be documented in this file.
 - Updated .gitignore to protect personal configuration files
 - Modified call_mcp.py to support project-scoped secret requests
 - Enhanced ai_rails_backend.py to show project context in prompts
-- Updated test_secrets_flow.py with project-scoped secret tests
+- Updated test_secrets_flow.py with project-scoped secret tests (moved to deprecated/)
 - Improved README.md with prerequisites and MCP service information
 
 ### Security

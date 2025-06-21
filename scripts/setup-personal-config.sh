@@ -100,13 +100,14 @@ link_personal_config() {
         echo "Linked personal.env to .env.personal"
     fi
     
-    # Create local activation script
-    cat > .activate-personal.sh << EOF
+    # Create local activation script (in deprecated for backward compatibility)
+    mkdir -p deprecated
+    cat > deprecated/.activate-personal.sh << EOF
 #!/bin/bash
-# Quick activation script for this project
+# Quick activation script for this project (deprecated - use 'source ~/ai-rails-config/scripts/activate.sh' directly)
 source "$PERSONAL_CONFIG_DIR/scripts/activate.sh"
 EOF
-    chmod +x .activate-personal.sh
+    chmod +x deprecated/.activate-personal.sh
     
     echo "Personal configuration linked!"
 }
@@ -134,7 +135,7 @@ echo "=== Setup Complete ==="
 echo
 echo "Next steps:"
 echo "1. Edit your personal configuration: $PERSONAL_CONFIG_DIR/envs/personal.env"
-echo "2. Activate it: source .activate-personal.sh"
+echo "2. Activate it: source ~/ai-rails-config/scripts/activate.sh (or deprecated/.activate-personal.sh for backward compatibility)"
 echo "3. Run AI Rails: ./run_workflow.sh"
 echo
 echo "Remember: Your personal configuration is gitignored and won't be committed."

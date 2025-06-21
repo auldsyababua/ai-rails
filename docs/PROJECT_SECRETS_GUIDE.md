@@ -178,7 +178,7 @@ echo $AI_RAILS_PROJECT_NAME
 ### Testing Secrets
 ```bash
 # Test specific project's secrets
-AI_RAILS_PROJECT_NAME=client-work python test_secrets_flow.py
+AI_RAILS_PROJECT_NAME=client-work python deprecated/test_secrets_flow.py
 ```
 
 ## Migration Guide

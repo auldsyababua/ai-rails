@@ -20,7 +20,7 @@ This checklist summarizes all recent changes for the code reviewer.
    - Lines 299-314: Shows project context in secret request prompts
    - Enhanced logging for project-scoped requests
 
-4. **test_secrets_flow.py**
+4. **test_secrets_flow.py** (Moved to deprecated/)
    - Lines 96-121: Added test_project_scoped_secret() function
    - Lines 127: Shows project context in test output
 
@@ -132,7 +132,7 @@ This checklist summarizes all recent changes for the code reviewer.
     - Lines 29-53: Added repository cleanup responsibilities
     - Documentation agent acts as cleanup enforcer
 
-26. **.activate-personal.sh** (Kept in root)
+26. **.activate-personal.sh** (Moved to deprecated/)
     - Personal convenience symlink
     - Already gitignored as a dotfile
     - Created by setup-personal-config.sh
@@ -157,7 +157,7 @@ This checklist summarizes all recent changes for the code reviewer.
 
 ### Testing
 - All changes include appropriate tests
-- test_secrets_flow.py updated with project context tests
+- test_secrets_flow.py updated with project context tests (moved to deprecated/)
 - Mock services enable testing without real infrastructure
 
 ## Review Focus Areas
