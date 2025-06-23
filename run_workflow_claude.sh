@@ -25,73 +25,58 @@ open_claude_with_prompt() {
     local prompt_file="$1"
     local output_dir="$2"
     local agent_type="$3"
+    local project_name="$4"
     
-    # Create a temporary shell script that will run in the new terminal
-    local temp_script="/tmp/ai_rails_claude_$$_$(date +%s).sh"
+    # Save prompt to a file for easy access
+    local saved_prompt="$output_dir/ai_rails_prompt.md"
+    cp "$prompt_file" "$saved_prompt"
     
-    cat > "$temp_script" << 'SCRIPT_END'
-#!/bin/bash
-echo "Starting Claude Code for AI Rails Planning..."
-echo ""
-echo "This terminal will run Claude with your planning prompt."
-echo "Claude will help you create the plan for your AI Rails project."
-echo ""
-SCRIPT_END
-
-    # Add the actual claude command
-    echo "cat << 'EOF' | claude" >> "$temp_script"
-    cat "$prompt_file" >> "$temp_script"
-    echo "" >> "$temp_script"
-    echo "EOF" >> "$temp_script"
-    
-    # Add completion message
-    echo "" >> "$temp_script"
-    echo "echo ''" >> "$temp_script"
-    echo "echo '✅ Claude session complete!'" >> "$temp_script"
-    echo "echo 'Return to the original terminal and press Enter to continue.'" >> "$temp_script"
-    echo "echo ''" >> "$temp_script"
-    
-    chmod +x "$temp_script"
-    
-    # Try to open new terminal with the script
-    if osascript -e "tell app \"Terminal\" to do script \"$temp_script\"" 2>/dev/null; then
+    echo ""
+    echo "════════════════════════════════════════════════════════════════════"
+    echo "                    🚀 AI Rails Claude Integration                   "
+    echo "════════════════════════════════════════════════════════════════════"
+    echo ""
+    echo "📋 INSTRUCTIONS:"
+    echo ""
+    echo "1. Open a new terminal window"
+    echo ""
+    echo "2. Navigate to the project directory:"
+    echo "   cd $output_dir"
+    echo ""
+    echo "3. Run Claude Code:"
+    echo "   claude"
+    echo ""
+    echo "4. When Claude starts, paste this summary:"
+    echo ""
+    echo "   ─────────────────────────────────────────────────────────────────"
+    if [ "$agent_type" == "Planning Agent" ]; then
+        echo "   Create a comprehensive project plan for: $project_name"
+        echo "   $(grep -A1 "Description" "$prompt_file" | tail -1 | sed 's/- \*\*Description\*\*: //')"
         echo ""
-        echo "🚀 Opening new terminal with Claude Code..."
-        echo ""
-        echo "📋 Claude has been given:"
-        echo "   - Your project/feature description"
-        echo "   - The $agent_type prompt template"
-        echo "   - Instructions to save the plan to: $output_dir"
-        echo ""
-        echo "⏳ Once Claude completes the planning session in the new terminal,"
-        echo "   press Enter here to continue with the AI Rails workflow."
-        echo ""
-        read -p "Press Enter when Claude has finished creating the plan..."
+        echo "   Please create a detailed plan following AI Rails Planning Agent"
+        echo "   guidelines. Save the plan as: initial_plan.md"
     else
-        # Fallback: Display the prompt for manual copy/paste
+        echo "   Create a feature implementation plan for: $project_name"
+        echo "   $(grep -A1 "Description" "$prompt_file" | tail -1 | sed 's/- \*\*Description\*\*: //')"
         echo ""
-        echo "⚠️  Could not automatically open Terminal with Claude."
-        echo ""
-        echo "📋 MANUAL INSTRUCTIONS:"
-        echo "1. Open a new terminal window"
-        echo "2. Type: claude"
-        echo "3. Copy and paste the following prompt:"
-        echo ""
-        echo "════════════════════════════════════════════════════════════════════"
-        cat "$prompt_file"
-        echo ""
-        echo "════════════════════════════════════════════════════════════════════"
-        echo ""
-        echo "4. After Claude generates the plan, save it to:"
-        echo "   $output_dir"
-        echo ""
-        echo "5. Press Enter here when done to continue with AI Rails workflow."
-        echo ""
-        read -p "Press Enter when you have completed the planning with Claude..."
+        echo "   Please create a detailed feature plan following AI Rails Planning"
+        echo "   Agent guidelines. Save the plan as: initial_feature_plan.md"
     fi
-    
-    # Clean up temp script
-    rm -f "$temp_script"
+    echo "   ─────────────────────────────────────────────────────────────────"
+    echo ""
+    echo "5. The full prompt has been saved to:"
+    echo "   $saved_prompt"
+    echo ""
+    echo "6. After Claude completes the plan, ensure it's saved as:"
+    if [[ "$output_dir" == *"feature_update"* ]]; then
+        echo "   $output_dir/initial_feature_plan.md"
+    else
+        echo "   $output_dir/initial_plan.md"
+    fi
+    echo ""
+    echo "════════════════════════════════════════════════════════════════════"
+    echo ""
+    read -p "Press Enter when you have completed the planning with Claude..."
 }
 
 # --- Main Menu ---
@@ -169,7 +154,7 @@ Please create the comprehensive plan now.
 EOF
 
         # Open Claude with the prompt
-        open_claude_with_prompt "$PROMPT_FILE" "$NEW_PROJECT_PATH" "Planning Agent"
+        open_claude_with_prompt "$PROMPT_FILE" "$NEW_PROJECT_PATH" "Planning Agent" "$project_name"
         
         # Launch the Python backend for next steps
         python3 "$PYTHON_BACKEND" "$project_name" "new_project"
@@ -241,7 +226,7 @@ Please create the comprehensive feature plan now.
 EOF
 
         # Open Claude with the prompt
-        open_claude_with_prompt "$PROMPT_FILE" "$FEATURE_PATH" "Planning Agent"
+        open_claude_with_prompt "$PROMPT_FILE" "$FEATURE_PATH" "Planning Agent" "$feature_name"
         
         # Launch the Python backend for next steps
         python3 "$PYTHON_BACKEND" "$feature_name" "feature_update"
