@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# Simplified AI Rails Workflow
+# User creates their own project directory and runs this from within it
+
+echo "════════════════════════════════════════════════════════════════════"
+echo "                        AI Rails Workflow                           "
+echo "════════════════════════════════════════════════════════════════════"
+echo ""
+echo "Current directory: $(pwd)"
+echo ""
+echo "What would you like to do?"
+echo ""
+echo "1) PLAN - Create a project/feature plan with Claude"
+echo "2) CODE - Execute an existing plan with AI agents"
+echo "3) QUIT"
+echo ""
+read -p "Enter your choice (1, 2, or 3): " choice
+
+case "$choice" in
+    1)
+        echo ""
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "                    Planning Phase                           "
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo ""
+        echo "📋 Instructions:"
+        echo ""
+        echo "1. Open a new terminal in this directory"
+        echo ""
+        echo "2. Run: claude"
+        echo ""
+        echo "3. Give Claude your project/feature description and ask it to"
+        echo "   create a comprehensive plan following AI Rails Planning"
+        echo "   Agent guidelines."
+        echo ""
+        echo "4. Save the plan as: plan.md"
+        echo ""
+        echo "5. Return here and press Enter to continue"
+        echo ""
+        read -p "Press Enter when planning is complete..."
+        
+        if [ -f "plan.md" ]; then
+            echo "✅ Found plan.md! You can now run this script again and"
+            echo "   choose option 2 to execute the plan."
+        else
+            echo "⚠️  No plan.md found. Please ensure Claude saved the plan."
+        fi
+        ;;
+        
+    2)
+        echo ""
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "                    Execution Phase                          "
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo ""
+        
+        # Look for plan file
+        PLAN_FILE=""
+        if [ -f "plan.md" ]; then
+            PLAN_FILE="plan.md"
+        elif [ -f "initial_plan.md" ]; then
+            PLAN_FILE="initial_plan.md"
+        elif [ -f "initial_feature_plan.md" ]; then
+            PLAN_FILE="initial_feature_plan.md"
+        else
+            # Find any .md file
+            PLAN_FILE=$(ls *.md 2>/dev/null | grep -E "(plan|spec|requirements)" | head -n 1)
+        fi
+        
+        if [ -z "$PLAN_FILE" ]; then
+            echo "❌ No plan file found!"
+            echo "   Please run Planning phase first or ensure you have a"
+            echo "   plan.md file in this directory."
+            exit 1
+        fi
+        
+        echo "✅ Found plan: $PLAN_FILE"
+        echo ""
+        echo "Starting AI Rails execution with:"
+        echo "- Working directory: $(pwd)"
+        echo "- Plan file: $PLAN_FILE"
+        echo ""
+        
+        # Get project name from directory
+        PROJECT_NAME=$(basename "$(pwd)")
+        
+        # Run the Python backend
+        python3 "$(dirname "$0")/ai_rails_backend.py" "$PROJECT_NAME" "execution" "$PLAN_FILE"
+        ;;
+        
+    3)
+        echo "Exiting AI Rails. Goodbye!"
+        exit 0
+        ;;
+        
+    *)
+        echo "Invalid choice. Please run the script again."
+        exit 1
+        ;;
+esac
