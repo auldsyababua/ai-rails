@@ -15,7 +15,7 @@ fastapi==0.111.0
 uvicorn==0.30.1
 
 # Requests: HTTP client for making API calls to Ollama and custom MCPs on the Workhorse.
-requests==2.32.3
+requests==2.32.4
 
 # Ollama Python Client: For programmatic interaction with the Ollama server API.
 ollama==0.1.7
